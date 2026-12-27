@@ -85,51 +85,86 @@
 
 * Theme
 #+begin_src emacs-lisp
-(use-package catppuccin-theme
-  :custom
-  (catppuccin-flavor 'mocha)
-  :config
-  ;; Match the custom VS Code Catppuccin Mocha:
-  ;; black editor background, darker panels, yellow strings
-  (catppuccin-set-color 'base   "#000000")
-  (catppuccin-set-color 'mantle "#050507")
-  (catppuccin-set-color 'crust  "#030304")
-  (load-theme 'catppuccin :no-confirm)
-  ;; Strings render mauve, matching the keyword accent
-  (set-face-attribute 'font-lock-string-face nil :foreground "#cba6f7")
-  ;; Higher-contrast selection on the black background
-  ;; Mauve selection (Catppuccin mocha accent)
-  (set-face-attribute 'region nil :background "#cba6f7")
-  ;; No current-line highlight; lavender cursor instead
-  (global-hl-line-mode 0)
-  (set-face-attribute 'cursor nil :background "#b4befe")
-  ;; Orderless/completion match highlighting: bold only, no fixed
-  ;; foreground, so matched text stays white on normal rows and dark
-  ;; on the lavender selection bar (fixed accent colors wash out on
-  ;; lavender). Matches VS Code's command-palette highlighting.
-  ;; `completions-common-part' is built in; the orderless faces only
-  ;; exist once orderless is loaded, so defer those.
+;; Face tweaks shared by both flavors: bold completion matches with no
+;; fixed foreground, so matched text stays readable on both dark rows
+;; and the lavender selection bar (fixed accent colors wash out there).
+;; Matches VS Code's command-palette highlighting.
+(defun my/catppuccin-apply-faces (flavor)
+  "Apply tuned faces for catppuccin FLAVOR (mocha or latte)."
+  (pcase flavor
+    ('mocha
+     ;; Strings render mauve, matching the keyword accent
+     (set-face-attribute 'font-lock-string-face nil :foreground "#cba6f7")
+     ;; Mauve selection bar on the black background
+     (set-face-attribute 'region nil :background "#cba6f7")
+     ;; Lavender cursor
+     (set-face-attribute 'cursor nil :background "#b4befe"))
+    ('latte
+     ;; Dark mauve strings for contrast on white
+     (set-face-attribute 'font-lock-string-face nil :foreground "#8839ef")
+     ;; Soft mauve selection; dark text stays readable on it
+     (set-face-attribute 'region nil :background "#d8c9f7")
+     (set-face-attribute 'cursor nil :background "#7287fd")))
+  ;; Bold-only matches keep text readable on both backgrounds
   (set-face-attribute 'completions-common-part nil
                       :weight 'bold :underline nil :foreground 'unspecified)
   (with-eval-after-load 'orderless
     (dolist (face '(orderless-match-face-0 orderless-match-face-1
                     orderless-match-face-2 orderless-match-face-3))
       (set-face-attribute face nil :weight 'bold :underline nil
-                          :foreground 'unspecified)))
+                          :foreground 'unspecified))))
+
+(defun my/catppuccin-load-for-appearance (appearance)
+  "Load catppuccin matching macOS APPEARANCE ('light or 'dark)."
+  (pcase appearance
+    ('light
+     ;; Mirror of the tuned mocha palette: white editor background,
+     ;; slightly darker panels (latte: base/mantle/crust inverted)
+     (catppuccin-set-color 'base   "#ffffff" 'latte)
+     (catppuccin-set-color 'mantle "#f8f8fa" 'latte)
+     (catppuccin-set-color 'crust  "#fcfcfb" 'latte)
+     (catppuccin-load-flavor 'latte)
+     (my/catppuccin-apply-faces 'latte))
+    ('dark
+     ;; Match the custom VS Code Catppuccin Mocha: black editor
+     ;; background, darker panels
+     (catppuccin-set-color 'base   "#000000" 'mocha)
+     (catppuccin-set-color 'mantle "#050507" 'mocha)
+     (catppuccin-set-color 'crust  "#030304" 'mocha)
+     (catppuccin-load-flavor 'mocha)
+     (my/catppuccin-apply-faces 'mocha))))
+
+;; Marginalia annotations inherit bright syntax colors that wash out
+;; on the selection; a uniform mid-grey reads on both flavors
+(with-eval-after-load 'marginalia
+  (dolist (face (seq-filter
+                 (lambda (f) (string-prefix-p "marginalia-" (symbol-name f)))
+                 (face-list)))
+    (set-face-attribute face nil :inherit nil :foreground "#6c7086")))
+
+(use-package catppuccin-theme
+  :custom
+  (catppuccin-flavor 'mocha)
+  :config
+  (my/catppuccin-load-for-appearance 'dark)
+  ;; No current-line highlight in either flavor
+  (global-hl-line-mode 0)
   (with-eval-after-load 'vertico
-    ;; Bold dark text on the lavender selection for high contrast
+    ;; Bold dark text on the selection for high contrast
     (set-face-attribute 'vertico-current nil
                         :background "#b4befe"
                         :foreground "#11111b"
-                        :weight 'bold))
-  ;; Marginalia annotations inherit bright syntax colors that wash out
-  ;; on the lavender selection; a uniform mid-grey reads on both the
-  ;; black background and the selected line
-  (with-eval-after-load 'marginalia
-    (dolist (face (seq-filter
-                   (lambda (f) (string-prefix-p "marginalia-" (symbol-name f)))
-                   (face-list)))
-      (set-face-attribute face nil :inherit nil :foreground "#6c7086"))))
+                        :weight 'bold)))
+
+;; macOS only (emacs-plus): follow the system light/dark appearance.
+;; On Linux/Windows the hook doesn't exist and the mocha theme stays.
+(when (boundp 'ns-system-appearance-change-functions)
+  (add-hook 'ns-system-appearance-change-functions
+            #'my/catppuccin-load-for-appearance)
+  ;; Apply the appearance active right now; the emacs-plus patch keeps
+  ;; the current value in ns-system-appearance (nil counts as dark)
+  (my/catppuccin-load-for-appearance
+   (or (and (boundp 'ns-system-appearance) ns-system-appearance) 'dark)))
 #+end_src
 
 * Font
