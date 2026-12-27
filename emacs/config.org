@@ -57,6 +57,13 @@
       (when (yes-or-no-p "Exit the Emacs daemon? ")
         (save-buffers-kill-emacs))))
   (global-set-key (kbd "C-x C-c") #'my/delete-frame-or-kill-emacs))
+
+;; raise and focus new client frames (macOS opens them behind otherwise)
+(add-hook 'server-after-make-frame-hook
+          (lambda ()
+            (when (display-graphic-p)
+              (raise-frame (selected-frame))
+              (select-frame-set-input-focus (selected-frame)))))
 #+end_src
 
 * EditorConfig
