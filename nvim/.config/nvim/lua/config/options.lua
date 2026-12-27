@@ -2,6 +2,12 @@
 -- Default options that are always set: https://github.com/LazyVim/blob/main/lua/lazyvim/config/options.lua
 -- Add any additional options here
 
+-- Neovide: window chrome follows the editor background (black), so the
+-- title bar stays dark even if macOS switches to light mode
+if vim.g.neovide then
+  vim.g.neovide_theme = "bg_color"
+end
+
 -- Tuned Catppuccin Mocha look (matching the custom VS Code / Emacs
 -- theme): black editor background, near-black panels, mauve strings &
 -- selection, lavender cursor. Registered here (before lazy.nvim runs)
