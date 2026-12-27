@@ -516,7 +516,7 @@
 ;; prefer ols from PATH (e.g. ~/.local/bin or Mason); re-register the
 ;; client because lsp-odin freezes the binary path at registration time
 (with-eval-after-load 'lsp-odin
-  (when-let ((ols (executable-find "ols")))
+  (when-let* ((ols (executable-find "ols")))
     (lsp-register-client
      (make-lsp-client
       :new-connection (lsp-stdio-connection ols)
