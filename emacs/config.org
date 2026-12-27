@@ -58,10 +58,13 @@
         (save-buffers-kill-emacs))))
   (global-set-key (kbd "C-x C-c") #'my/delete-frame-or-kill-emacs))
 
-;; raise and focus new client frames (macOS opens them behind otherwise)
+;; raise, focus and maximize new client frames (macOS opens them behind
+;; and sometimes ignores default-frame-alist for server frames)
 (add-hook 'server-after-make-frame-hook
           (lambda ()
             (when (display-graphic-p)
+              (unless (frame-parameter (selected-frame) 'fullscreen)
+                (set-frame-parameter (selected-frame) 'fullscreen 'maximized))
               (raise-frame (selected-frame))
               (select-frame-set-input-focus (selected-frame)))))
 #+end_src
