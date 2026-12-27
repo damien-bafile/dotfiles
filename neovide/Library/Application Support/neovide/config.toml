@@ -1,0 +1,11 @@
+# Neovide settings — match the Emacs look:
+# FiraCode Nerd Font at 12pt (emacs :height 120).
+# Colors/cursor come from the Neovim config (catppuccin tuned look).
+frame = "full"
+vsync = true
+
+[font]
+normal = ["FiraCode Nerd Font"]
+size = 12.0
+hinting = "full"
+edging = "antialias"
