@@ -13,13 +13,32 @@
 #+begin_src emacs-lisp
 (straight-use-package 'use-package)
 (setq straight-use-package-by-default t)
+
+(defun my/update-packages ()
+  "Pull and rebuild all straight.el packages, then advise a restart."
+  (interactive)
+  (straight-pull-all)
+  (straight-rebuild-all)
+  (message "Packages updated -- restart Emacs to finish."))
+
+(global-set-key (kbd "C-c u") #'my/update-packages)
 #+end_src
 
 * Paths
 #+begin_src emacs-lisp
-(when-let ((cargo-bin (expand-file-name ".cargo/bin" (getenv "HOME"))))
+(when-let* ((cargo-bin (expand-file-name ".cargo/bin" (getenv "HOME"))))
   (when (file-directory-p cargo-bin)
     (add-to-list 'exec-path cargo-bin)))
+
+(when-let* ((local-bin (expand-file-name ".local/bin" (getenv "HOME"))))
+  (when (file-directory-p local-bin)
+    (add-to-list 'exec-path local-bin)))
+
+;; Manually installed clangd (lsp-mode's curl download fails behind the
+;; corporate TLS proxy); the lib/ resource dir sits next to bin/.
+(when-let* ((clangd-bin (expand-file-name ".local/bin/clangd/bin" (getenv "HOME"))))
+  (when (file-directory-p clangd-bin)
+    (add-to-list 'exec-path clangd-bin)))
 #+end_src
 
 * Server
@@ -66,15 +85,27 @@
   (catppuccin-set-color 'mantle "#050507")
   (catppuccin-set-color 'crust  "#030304")
   (load-theme 'catppuccin :no-confirm)
-  ;; Strings render yellow like JSON values in the VS Code theme
-  ;; (tree-sitter string faces inherit this face)
-  (set-face-attribute 'font-lock-string-face nil :foreground "#f9e2af")
+  ;; Strings render mauve, matching the keyword accent
+  (set-face-attribute 'font-lock-string-face nil :foreground "#cba6f7")
   ;; Higher-contrast selection on the black background
   ;; Mauve selection (Catppuccin mocha accent)
   (set-face-attribute 'region nil :background "#cba6f7")
   ;; No current-line highlight; lavender cursor instead
   (global-hl-line-mode 0)
   (set-face-attribute 'cursor nil :background "#b4befe")
+  ;; Orderless/completion match highlighting: bold only, no fixed
+  ;; foreground, so matched text stays white on normal rows and dark
+  ;; on the lavender selection bar (fixed accent colors wash out on
+  ;; lavender). Matches VS Code's command-palette highlighting.
+  ;; `completions-common-part' is built in; the orderless faces only
+  ;; exist once orderless is loaded, so defer those.
+  (set-face-attribute 'completions-common-part nil
+                      :weight 'bold :underline nil :foreground 'unspecified)
+  (with-eval-after-load 'orderless
+    (dolist (face '(orderless-match-face-0 orderless-match-face-1
+                    orderless-match-face-2 orderless-match-face-3))
+      (set-face-attribute face nil :weight 'bold :underline nil
+                          :foreground 'unspecified)))
   (with-eval-after-load 'vertico
     ;; Bold dark text on the lavender selection for high contrast
     (set-face-attribute 'vertico-current nil
@@ -117,7 +148,7 @@
   (doom-modeline-bar-width 4)
   (doom-modeline-icon t)
   (doom-modeline-major-mode-icon t)
-  (doom-modeline-buffer-file-name-style 'truncate-upto-project)
+  (doom-modeline-buffer-file-name-style 'truncate-from-project)
   (doom-modeline-vcs-max-length 24))
 #+end_src
 
@@ -178,12 +209,13 @@
 
 * Snippets
 #+begin_src emacs-lisp
+;; Load the snippet collection first, so yasnippet finds snippets when
+;; yas-global-mode starts instead of preparing just-in-time loading.
+(use-package yasnippet-snippets)
+
 (use-package yasnippet
   :config
   (yas-global-mode 1))
-
-(use-package yasnippet-snippets
-  :after yasnippet)
 #+end_src
 
 * Completion
@@ -205,6 +237,21 @@
 
 * Tree-sitter
 #+begin_src emacs-lisp
+;; On Windows, make the MSYS2 compiler available so tree-sitter grammars
+;; can be built (treesit-auto invokes cc/gcc through exec-path). Prefer
+;; the native mingw-w64 gcc; grammars built with the msys gcc segfault
+;; Emacs on Windows. On Linux/macOS/BSD the system compiler is already on
+;; PATH, so nothing needs to be added.
+(when (memq system-type '(ms-dos windows-nt cygwin))
+  (let* ((mingw-bins '("C:/msys64/ucrt64/bin" "C:/msys64/mingw64/bin" "C:/msys64/usr/bin"))
+         (mingw-bin (seq-find
+                     (lambda (d)
+                       (file-exists-p (expand-file-name "gcc.exe" d)))
+                     mingw-bins)))
+    (when mingw-bin
+      (add-to-list 'exec-path mingw-bin)
+      (setenv "PATH" (concat mingw-bin path-separator (getenv "PATH"))))))
+
 (use-package treesit-auto
   :custom
   (treesit-auto-install t)
@@ -401,7 +448,14 @@
          (php-mode       . lsp)
          (python-mode    . lsp)
          (python-ts-mode . lsp)
-         (rust-ts-mode   . lsp))
+         (rust-ts-mode   . lsp)
+         (js-mode             . lsp)
+         (js-ts-mode          . lsp)
+         (typescript-mode     . lsp)
+         (typescript-ts-mode  . lsp)
+         (typescript-tsx-mode . lsp)
+         (tsx-ts-mode         . lsp)
+         (odin-mode           . lsp))
   :custom
   (lsp-prefer-flymake nil)
   (lsp-diagnostics-provider :flycheck)
@@ -410,7 +464,7 @@
   (lsp-signature-auto-activate nil)
   :config
   (add-to-list 'lsp-language-id-configuration '(arduino-mode . "cpp"))
-  (when-let ((pyright (executable-find "pyright-langserver")))
+  (when-let* ((pyright (executable-find "pyright-langserver")))
     (lsp-register-client
      (make-lsp-client
       :new-connection (lsp-stdio-connection `(,pyright "--stdio"))
@@ -453,12 +507,36 @@
   :hook (rust-ts-mode . cargo-minor-mode))
 #+end_src
 
+* Odin
+#+begin_src emacs-lisp
+(use-package odin-mode
+  :straight (odin-mode :type git :host github :repo "mattt-b/odin-mode" :branch "master")
+  :mode "\\.odin\\'")
+
+;; prefer ols from PATH (e.g. ~/.local/bin or Mason); re-register the
+;; client because lsp-odin freezes the binary path at registration time
+(with-eval-after-load 'lsp-odin
+  (when-let ((ols (executable-find "ols")))
+    (lsp-register-client
+     (make-lsp-client
+      :new-connection (lsp-stdio-connection ols)
+      :major-modes '(odin-mode odin-ts-mode)
+      :language-id "odin"
+      :activation-fn (lsp-activate-on "odin")
+      :server-id 'ols
+      :multi-root t))))
+#+end_src
+
 * Syntax Checking
 #+begin_src emacs-lisp
 (use-package flycheck
   :hook (after-init . global-flycheck-mode)
   :custom
-  (flycheck-disabled-checkers '(org-lint)))
+  (flycheck-disabled-checkers '(org-lint))
+  ;; No checkers exist for these modes; don't enable Flycheck there, which
+  ;; also avoids the "no syntax checker supports ..." notice once per mode.
+  (flycheck-global-modes
+   '(not makefile-gmake-mode makefile-mode cmake-mode text-mode org-mode)))
 #+end_src
 
 * Debugging
@@ -473,10 +551,11 @@
       (dap-gdb-lldb-setup))
     (setq dap-lldb-debug-program
           `(,(executable-find "lldb-vscode"))))
-  ;; PHP debug adapter
-  (when (executable-find "node")
-    (require 'dap-php)
-    (setq dap-php-debug-program `(,(executable-find "node"))))
+  ;; PHP debug adapter: loaded on demand only. Requiring dap-php eagerly
+  ;; makes dap-utils check for the xdebug.php-debug VS Code extension and
+  ;; message about it on every startup. If you need PHP debugging, run
+  ;; M-x dap-php-setup once (it downloads the adapter and sets
+  ;; dap-php-debug-program correctly).
   ;; Python debug adapter
   (when (executable-find "debugpy")
     (require 'dap-python)
@@ -532,6 +611,41 @@
 
 #+end_src
 
+* JavaScript & TypeScript
+#+begin_src emacs-lisp
+;; typescript-mode provides the Elisp base mode for .ts; js-mode is
+;; built-in for .js/.jsx. treesit-auto remaps these to the built-in
+;; js-ts-mode / typescript-ts-mode once the grammars are built, with
+;; graceful fallback to the Elisp modes otherwise.
+(use-package typescript-mode
+  :mode ("\\.ts\\'" . typescript-mode))
+
+;; typescript-mode does not define a tsx variant, so pick the dedicated
+;; tsx-ts-mode ourselves when the tsx grammar is available; otherwise
+;; fall back to typescript-mode (which treesit-auto may remap).
+(defun my/tsx-mode ()
+  "Major mode for .tsx files."
+  (interactive)
+  (require 'treesit nil t)
+  (if (and (fboundp 'tsx-ts-mode)
+           (treesit-ready-p 'tsx t))
+      (tsx-ts-mode)
+    (typescript-mode)))
+(use-package typescript-mode
+  :mode ("\\.tsx\\'" . my/tsx-mode))
+
+;; Format on save via the LSP server (like php/python sections).
+(dolist (hook '(js-mode-hook
+                js-ts-mode-hook
+                typescript-mode-hook
+                typescript-ts-mode-hook
+                typescript-tsx-mode-hook
+                tsx-ts-mode-hook))
+  (add-hook hook
+            (lambda ()
+              (add-hook 'before-save-hook #'lsp-format-buffer nil t))))
+#+end_src
+
 * Python
 #+begin_src emacs-lisp
 (add-hook 'python-mode-hook
@@ -552,12 +666,191 @@
 
 * CMake
 #+begin_src emacs-lisp
-(use-package cmake-mode :defer t)
+(use-package cmake-mode
+  :mode ("CMakeLists\\.txt\\'" "\\.cmake\\'"))
 #+end_src
 
 * Just (Justfiles)
 #+begin_src emacs-lisp
 (use-package just-mode :defer t)
+#+end_src
+
+* YAML & TOML
+#+begin_src emacs-lisp
+;; Base modes are pure Elisp font-lock. Once the yaml/toml tree-sitter
+;; grammars are built, treesit-auto transparently remaps these to the
+;; built-in yaml-ts-mode/toml-ts-mode; if a grammar is missing it stays
+;; on the Elisp mode, so this degrades gracefully.
+(use-package yaml-mode
+  :mode ("\\.ya?ml\\'" "\\.yaml\\.tmpl\\'"))
+
+(use-package toml-mode
+  :mode "\\.toml\\'")
+#+end_src
+
+* Markdown & Mermaid
+#+begin_src emacs-lisp
+;; npm globals live under %APPDATA%\npm on Windows, and GUI Emacs often
+;; starts with a PATH that differs from the terminal; add it to exec-path
+;; so Emacs can find mmdc.
+(when (memq system-type '(ms-dos windows-nt cygwin))
+  (let ((npm-bin (expand-file-name "AppData/Roaming/npm" (getenv "HOME"))))
+    (when (file-directory-p npm-bin)
+      (add-to-list 'exec-path npm-bin))))
+
+;; markdown-mode provides the editing commands; treesit-auto transparently
+;; remaps .md files to the built-in markdown-ts-mode once the grammars are
+;; built, degrading gracefully to this Elisp mode otherwise.
+(use-package markdown-mode
+  :mode "\\.md\\'"
+  :custom
+  ;; Fontify fenced code blocks with their language's major mode, so
+  ;; ```mermaid blocks get mermaid-mode highlighting inside the buffer.
+  (markdown-fontify-code-blocks-natively t)
+  ;; pandoc alone only *highlights* ```mermaid blocks; the Lua filter
+  ;; rewrites them to <pre class="mermaid"> and the header file loads
+  ;; mermaid.js, so C-c C-c p renders actual diagrams in the browser.
+  (markdown-command
+   (concat (expand-file-name ".local/bin/pandoc.exe" (getenv "HOME"))
+           " --standalone"
+           " --lua-filter=" (expand-file-name "mermaid-filter.lua" user-emacs-directory)
+           " --include-in-header=" (expand-file-name "mermaid-header.html" user-emacs-directory)
+           " --include-in-header=" (expand-file-name "preview-style.html" user-emacs-directory)
+           " --metadata title=Preview"))
+  :config
+  ;; Ensure ```mermaid blocks map to mermaid-mode for native fontification
+  ;; (markdown-get-lang-mode would also find it via the "mermaid-mode"
+  ;; naming convention, this just makes it explicit).
+  (add-to-list 'markdown-code-lang-modes '("mermaid" . mermaid-mode))
+  ;; C-c C-o opens the file with the Windows default app for .md
+  ;; (markdown-open-command also accepts a string program name).
+  (setq markdown-open-command
+        (lambda ()
+          (unless buffer-file-name
+            (user-error "Current buffer is not visiting a file"))
+          (w32-shell-execute "open" buffer-file-name))))
+
+;; Standalone .mmd diagram files: syntax highlighting + C-c C-c compile
+;; via the official Mermaid CLI (npm install -g @mermaid-js/mermaid-cli).
+(use-package mermaid-mode
+  :mode "\\.mmd\\'"
+  :custom
+  (mermaid-mmdc-location (executable-find "mmdc"))
+  :config
+  ;; Consistent Catppuccin color roles for mermaid source:
+  ;;   mauve    structure keywords (flowchart, subgraph, style, end, ...)
+  ;;   blue     node/link identifiers (A, B, Canvas — what you wire and style)
+  ;;   sky      values (directions TD/TB/BT/LR/RL/DT, and `default')
+  ;;   lavender CSS property names (fill/stroke/color)
+  ;;   white    labels (quoted node text and |edge| labels) — the content
+  ;;   grey     arrows; comments keep the theme's comment face
+  ;; Every rule uses override=t to beat mermaid-mode's generic faces
+  ;; (e.g. its colon-label rule), and rules are ordered so later ones win.
+  (defface my/mermaid-id-face
+    '((t :foreground "#89b4fa"))
+    "Blue face for mermaid node/link identifiers."
+    :group 'mermaid-mode)
+  (defface my/mermaid-value-face
+    '((t :foreground "#89dceb"))
+    "Sky face for mermaid values (directions, default)."
+    :group 'mermaid-mode)
+  (defface my/mermaid-property-face
+    '((t :foreground "#b4befe"))
+    "Lavender face for CSS property names (fill/stroke/color) in mermaid style directives."
+    :group 'mermaid-mode)
+  (defface my/mermaid-label-face
+    '((t))
+    "Default-colored face for mermaid labels (quoted node text, |edge| labels)."
+    :group 'mermaid-mode)
+  (defface my/mermaid-arrow-face
+    '((t :foreground "#6c7086"))
+    "Dim grey face for mermaid arrows."
+    :group 'mermaid-mode)
+  (font-lock-add-keywords
+   'mermaid-mode
+   '(;; Identifier after style/linkStyle/subgraph
+     ("\\_<\\(?:style\\|linkStyle\\|subgraph\\)\\s-+\\(\\_<\\w+\\_>\\)"
+      1 'my/mermaid-id-face t)
+     ;; Identifier opening a line: A([.., B".., C{.., G -->
+     ("^\\s-*\\(\\_<\\w+\\_>\\)\\s-*\\(?:[\\[({\"]\\|--\\)"
+      1 'my/mermaid-id-face t)
+     ;; Identifier after an arrow, optionally past an |edge label|
+     ("\\(?:-->\\|==>\\|--\\)\\s-*\\(?:|[^|\n]*|\\)?\\s-*\\(\\_<\\w+\\_>\\)"
+      1 'my/mermaid-id-face t)
+     ;; Values: directions and default
+     ("\\_<\\(TB\\|TD\\|BT\\|LR\\|RL\\|DT\\|default\\)\\_>"
+      0 'my/mermaid-value-face t)
+     ;; Structure keywords mermaid-mode's own list omits
+     ("\\_<\\(style\\|linkStyle\\|direction\\|classDef\\)\\_>"
+      0 'font-lock-keyword-face t)
+     ;; CSS property names (fill/stroke/color)
+     ("\\_<\\(fill\\|stroke\\|color\\)\\_>:" 0 'my/mermaid-property-face t)
+     ;; Arrows, dimmed so labels and identifiers stand out
+     ("---\\|-?->*\\+?\\|==>\\|===" 0 'my/mermaid-arrow-face t)
+     ;; Labels last, so keywords inside them are overridden to plain white
+     ("|[^|\n]*|" 0 'my/mermaid-label-face t)
+     ("\"[^\"\n]*\"" 0 'my/mermaid-label-face t))))
+
+;; Preview the mermaid block under point inside a .md buffer (C-c m):
+;; renders with mmdc and shows the diagram in an Emacs buffer, themed
+;; to match the current colors.
+(use-package markdown-mermaid
+  :after markdown-mode
+  :bind (:map markdown-mode-map
+              ("C-c m" . markdown-mermaid-preview))
+  :custom
+  (markdown-mermaid-mmdc-path (executable-find "mmdc")))
+
+;; Paint a swatch behind #hex / rgb() color values so the text shows
+;; the actual color. Only in modes where colors appear as data.
+(use-package rainbow-mode
+  :hook ((markdown-mode . rainbow-mode)
+         (mermaid-mode  . rainbow-mode)
+         (css-mode      . rainbow-mode)))
+
+;; rainbow-mode's hex regexp requires a character before the # (to skip
+;; HTML entities), so mermaid values like "fill:#FFFFFF" right after a
+;; colon can be skipped. Add a guard-free matcher via rainbow's hook.
+(defun my/rainbow-hex-after-colon ()
+  (let ((keyword '(("\\(#\\(?:[0-9a-fA-F]\\{3\\}\\)\\{1,4\\}\\)\\b"
+                    (1 (rainbow-colorize-itself 1))))))
+    (if rainbow-mode
+        (font-lock-add-keywords nil keyword t)
+      (font-lock-remove-keywords nil keyword))))
+(add-hook 'rainbow-keywords-hook #'my/rainbow-hex-after-colon)
+#+end_src
+
+* SQL Server (T-SQL)
+#+begin_src emacs-lisp
+;; T-SQL editing: sql-mode with the Microsoft product, which adds the
+;; T-SQL keyword set, GO batch terminators, @variable syntax and the
+;; appropriate comments/quoting to sql-mode's syntax highlighting.
+(add-hook 'sql-mode-hook (lambda () (sql-set-product 'ms)))
+
+;; lsp-mssql drives Microsoft's sqltoolsservice (the same engine behind
+;; the VS Code MSSQL extension): server-side completion, query execution
+;; with results in *SQL Results*, and a treemacs object explorer.
+;; The server binary lives in ~/.local/bin/mssql (net10.0 build, uses the
+;; system .NET runtime).
+(use-package lsp-mssql
+  :straight (lsp-mssql :type git :host github :repo "emacs-lsp/lsp-mssql"
+                       :files (:defaults "images"))
+  :after (lsp-mode lsp-treemacs)
+  :custom
+  (lsp-mssql-download-location
+   (expand-file-name ".local/bin/mssql" (getenv "HOME")))
+  ;; Connection profiles shown by lsp-mssql-connect and the object
+  ;; explorer. Fill in the real server/database/user/password.
+  (lsp-mssql-connections
+   [(:server "localhost" :database "master" :user "SA" :password "change-me")])
+  :hook (sql-mode . lsp)
+  :config
+  ;; sql-mode-map only exists once sql.el is loaded, so bind there.
+  (with-eval-after-load 'sql
+    (define-key sql-mode-map (kbd "C-c l c") #'lsp-mssql-connect)
+    (define-key sql-mode-map (kbd "C-c l b") #'lsp-mssql-execute-buffer)
+    (define-key sql-mode-map (kbd "C-c l r") #'lsp-mssql-execute-region)
+    (define-key sql-mode-map (kbd "C-c l o") #'lsp-mssql-object-explorer)))
 #+end_src
 
 * Arduino
@@ -585,7 +878,7 @@
   ;; Auto-link compile_commands.json to project root after builds (clangd needs it there)
   (add-hook 'platformio-mode-hook
             (lambda ()
-              (when-let ((root (projectile-project-root)))
+              (when-let* ((root (projectile-project-root)))
                 (add-hook 'compilation-finish-functions
                           (lambda (_buf msg)
                             (when (string-match-p "finished" msg)
@@ -636,7 +929,7 @@
       (setq-local compile-command "idf.py build")
       (add-hook 'compilation-finish-functions
                 (lambda (buf msg)
-                  (when-let ((root (projectile-project-root)))
+                  (when-let* ((root (projectile-project-root)))
                     (let ((cdb (expand-file-name "build/compile_commands.json" root))
                           (target (expand-file-name "compile_commands.json" root)))
                       (when (and (string-match-p "finished" msg)
@@ -648,7 +941,7 @@
                 nil t)))
 
   (defun espidf-conditionally-enable ()
-    (when-let ((root (projectile-project-root)))
+    (when-let* ((root (projectile-project-root)))
       (when (and (file-exists-p (expand-file-name "CMakeLists.txt" root))
                  (with-temp-buffer
                    (insert-file-contents (expand-file-name "CMakeLists.txt" root))
@@ -709,8 +1002,17 @@
   "Return t if running on Windows."
   (memq system-type '(ms-dos windows-nt cygwin)))
 
+;; NOTE: eat's upstream repo is on codeberg.org, which the corporate DNS
+;; blocklists. Use the GitHub mirror instead, with the full files list from
+;; eat's official straight recipe.
 (use-package eat
   :if (my/windows-p)
+  :straight (eat :type git :host github :repo "emacsmirror/eat"
+                 :files ("*.el" ("term" "term/*.el") "*.texi"
+                         "*.ti" ("terminfo/e" "terminfo/e/*")
+                         ("terminfo/65" "terminfo/65/*")
+                         ("integration" "integration/*")
+                         (:exclude ".dir-locals.el" "*-tests.el")))
   :custom
   (eat-kill-buffer-on-exit t)
   :config
